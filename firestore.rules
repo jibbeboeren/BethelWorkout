@@ -33,7 +33,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.role == 'student';
     }
 
+    match /teams/{teamId} {
+      allow read: if isCoach()
+        && request.auth.uid in resource.data.coachIds;
+
+      allow write: if false;
+    }
+
     match /users/{userId} {
+      
       allow read: if isSignedIn() && (
         request.auth.uid == userId ||
         (isCoach() && resource.data.coachId == request.auth.uid)
