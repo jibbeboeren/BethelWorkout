@@ -1,13 +1,13 @@
 
 import { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import AppShell from '../../components/AppShell.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { getStudentsForCoach } from '../../services/users'
+import { apiRequest } from '../../services/api'
 import {
   getMuscleGroups,
   getExerciseOptions,
-  createWorkoutsForStudents,
+  createWorkoutsForGroups,
 } from '../../services/workouts'
 import {
   getWorkoutTemplate,
@@ -35,7 +35,6 @@ function validMinimum(value, integer, allowZero = false) {
 
 export default function AssignMuscleGroups() {
   const { user } = useAuth()
-  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
   const templateToUse = searchParams.get('template')
@@ -43,8 +42,10 @@ export default function AssignMuscleGroups() {
   const templateId = templateToEdit || templateToUse
 
   const [students, setStudents] = useState([])
+  const [workoutGroups, setWorkoutGroups] = useState([])
+  const [pairingVersion, setPairingVersion] = useState(0)
+  const [selectedGroupIndexes, setSelectedGroupIndexes] = useState([])
   const [muscleGroups, setMuscleGroups] = useState([])
-  const [selectedStudentIds, setSelectedStudentIds] = useState([])
   const [selectedGroups, setSelectedGroups] = useState([])
   const [date, setDate] = useState('')
 
@@ -62,7 +63,7 @@ export default function AssignMuscleGroups() {
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
 
-  // Load athletes, muscle groups and optional template.
+  // Load workout groups, muscle groups and optional template.
   useEffect(() => {
     if (!user) return
 
@@ -71,13 +72,20 @@ export default function AssignMuscleGroups() {
     async function load() {
       setLoading(true)
       setError('')
+      setStatus('')
       setLoadedTemplateId(null)
+      setStudents([])
+      setWorkoutGroups([])
+      setPairingVersion(0)
+      setSelectedGroupIndexes([])
 
       try {
-        const [studentList, groupList] = await Promise.all([
-          getStudentsForCoach(user.uid),
+        const [pairingData, groupList] = await Promise.all([
+          apiRequest('/coach/pairs'),
           getMuscleGroups(),
         ])
+
+        const studentList = pairingData.students || []
 
         if (!active) return
 
@@ -86,6 +94,9 @@ export default function AssignMuscleGroups() {
             (a.name || '').localeCompare(b.name || '')
           )
         )
+
+        setWorkoutGroups(pairingData.groups || [])
+        setPairingVersion(pairingData.version)
         setMuscleGroups(groupList)
 
         if (templateId) {
@@ -127,7 +138,7 @@ export default function AssignMuscleGroups() {
           setCoachInstructions('')
         }
 
-        setSelectedStudentIds([])
+        setSelectedGroupIndexes([])
         setDate('')
       } catch (err) {
         if (active) setError(err.message)
@@ -173,12 +184,67 @@ export default function AssignMuscleGroups() {
     }
   }, [loading, selectionMode, selectedGroups])
 
+  // Create a lookup for athlete names.
+  const studentsById = new Map(
+    students.map((student) => [student.id, student])
+  )
+
+  // Keep original group indexes and exclude invalid groups.
+  const availableWorkoutGroups = workoutGroups
+    .map((group, index) => ({
+      ...group,
+      index,
+    }))
+    .filter(
+      (group) =>
+        Array.isArray(group.studentIds) &&
+        group.studentIds.length >= 2 &&
+        group.studentIds.length <= 3 &&
+        new Set(group.studentIds).size === group.studentIds.length &&
+        group.studentIds.every((id) => studentsById.has(id))
+    )
+
+  const availableGroupIndexes = availableWorkoutGroups.map(
+    (group) => group.index
+  )
+
+  const invalidGroupCount =
+    workoutGroups.length - availableWorkoutGroups.length
+
+  // Determine which athletes belong to valid workout groups.
+  const assignedStudentIds = new Set(
+    availableWorkoutGroups.flatMap(
+      (group) => group.studentIds
+    )
+  )
+
+  const unassignedStudents = students.filter(
+    (student) => !assignedStudentIds.has(student.id)
+  )
+
+  // Count athletes in the currently selected groups.
+  const selectedAthleteCount = new Set(
+    availableWorkoutGroups
+      .filter((group) =>
+        selectedGroupIndexes.includes(group.index)
+      )
+      .flatMap((group) => group.studentIds)
+  ).size
+
   function toggle(setter, value) {
     setter((current) =>
       current.includes(value)
         ? current.filter((item) => item !== value)
         : [...current, value]
     )
+  }
+
+  function selectAllWorkoutGroups() {
+    setSelectedGroupIndexes(availableGroupIndexes)
+  }
+
+  function deselectAllWorkoutGroups() {
+    setSelectedGroupIndexes([])
   }
 
   function toggleExercise(group, exerciseName) {
@@ -214,7 +280,7 @@ export default function AssignMuscleGroups() {
     }))
   }
 
-  // Validate workout configuration independently of date/athletes.
+  // Validate workout configuration independently of date/groups.
   function buildWorkoutConfiguration() {
     if (selectedGroups.length === 0) {
       throw new Error('Pick at least one muscle group.')
@@ -282,7 +348,7 @@ export default function AssignMuscleGroups() {
   }
 
   // Save a new template or update an existing template.
-  // This does not create student workout assignments.
+  // This does not create workout assignments.
   async function handleSaveTemplate() {
     setError('')
     setStatus('')
@@ -335,7 +401,7 @@ export default function AssignMuscleGroups() {
     }
   }
 
-  // Assign a workout to the selected athletes.
+  // Assign a workout to the selected workout groups.
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
@@ -353,8 +419,17 @@ export default function AssignMuscleGroups() {
       return
     }
 
-    if (selectedStudentIds.length === 0) {
-      setError('Pick at least one athlete.')
+    if (selectedGroupIndexes.length === 0) {
+      setError('Pick at least one workout group.')
+      return
+    }
+
+    if (
+      selectedGroupIndexes.some(
+        (index) => !availableGroupIndexes.includes(index)
+      )
+    ) {
+      setError('One or more selected workout groups are invalid.')
       return
     }
 
@@ -370,25 +445,19 @@ export default function AssignMuscleGroups() {
     setSaving(true)
 
     try {
-      const chosen = students.filter((student) =>
-        selectedStudentIds.includes(student.id)
-      )
-
-      await createWorkoutsForStudents({
-        coachId: user.uid,
-        students: chosen,
+      const result = await createWorkoutsForGroups({
+        groupIndexes: selectedGroupIndexes,
+        pairingVersion,
         date,
         ...configuration,
       })
 
       setStatus(
-        `Workout created for ${chosen
-          .map((student) => student.name)
-          .join(', ')}.`
+        `Workout successfully assigned to ${result.groupCount} group(s) (${result.count} athletes).`
       )
 
       setDate('')
-      setSelectedStudentIds([])
+      setSelectedGroupIndexes([])
     } catch (err) {
       setError(err.message)
     } finally {
@@ -408,8 +477,8 @@ export default function AssignMuscleGroups() {
 
       <p className="page-sub">
         {templateToEdit
-          ? 'Update your saved workout or assign it to athletes.'
-          : 'Assign athletes, muscle groups, and exercise requirements.'}
+          ? 'Update your saved workout or assign it to workout groups.'
+          : 'Assign workout groups, muscle groups, and exercise requirements.'}
       </p>
 
       {loading ? (
@@ -439,38 +508,162 @@ export default function AssignMuscleGroups() {
             </div>
           </section>
 
-          <h2 className="section-title">Select Athletes</h2>
+          <h2 className="section-title">
+            Select Workout Groups
+          </h2>
 
-          {students.length === 0 ? (
+          <p className="hint">
+            Every athlete in a selected group will receive
+            the same workout requirements and complete
+            their workout individually.
+          </p>
+
+          {availableWorkoutGroups.length === 0 ? (
             <div className="empty">
               <p>
-                No athletes yet. Create one from the Account page.
+                No valid workout groups are available.
+                Create and save workout groups before
+                assigning a workout.
               </p>
+
+              <Link
+                to="/coach/pairs"
+                className="btn btn-plain btn-block"
+                style={{ marginTop: '12px' }}
+              >
+                Manage Workout Pairs
+              </Link>
             </div>
           ) : (
-            <div className="stack" style={{ gap: '10px' }}>
-              {students.map((student) => (
-                <label
-                  className="choice choice-row"
-                  key={student.id}
+            <>
+              <div
+                className="stack"
+                style={{
+                  gap: '10px',
+                  marginBottom: '12px',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-plain btn-block"
+                  onClick={selectAllWorkoutGroups}
+                  disabled={
+                    saving ||
+                    selectedGroupIndexes.length ===
+                      availableWorkoutGroups.length
+                  }
                 >
-                  <input
-                    type="checkbox"
-                    checked={selectedStudentIds.includes(
-                      student.id
-                    )}
-                    onChange={() =>
-                      toggle(
-                        setSelectedStudentIds,
-                        student.id
-                      )
-                    }
-                  />
+                  Select All Groups
+                </button>
 
-                  <span>{student.name}</span>
-                </label>
-              ))}
+                <button
+                  type="button"
+                  className="btn btn-plain btn-block"
+                  onClick={deselectAllWorkoutGroups}
+                  disabled={
+                    saving ||
+                    selectedGroupIndexes.length === 0
+                  }
+                >
+                  Deselect All Groups
+                </button>
+              </div>
+
+              <div
+                className="stack"
+                style={{ gap: '10px' }}
+              >
+                {availableWorkoutGroups.map((group) => (
+                  <label
+                    className="choice choice-row"
+                    key={group.index}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedGroupIndexes.includes(
+                        group.index
+                      )}
+                      disabled={saving}
+                      onChange={() =>
+                        toggle(
+                          setSelectedGroupIndexes,
+                          group.index
+                        )
+                      }
+                    />
+
+                    <span>
+                      <strong>
+                        Group {group.index + 1}
+                        {' — '}
+                        {group.studentIds.length === 3
+                          ? 'Trio'
+                          : 'Pair'}
+                      </strong>
+
+                      <span className="row-sub">
+                        {group.studentIds
+                          .map(
+                            (id) =>
+                              studentsById.get(id)?.name ||
+                              'Unknown athlete'
+                          )
+                          .join(' & ')}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+
+              <p
+                className="hint"
+                style={{ marginTop: '12px' }}
+              >
+                {selectedGroupIndexes.length} of{' '}
+                {availableWorkoutGroups.length} groups selected
+                {' — '}
+                {selectedAthleteCount} athlete(s)
+              </p>
+
+              <Link
+                to="/coach/pairs"
+                className="btn btn-plain btn-block"
+                style={{ marginTop: '12px' }}
+              >
+                Manage Workout Pairs
+              </Link>
+            </>
+          )}
+
+          {invalidGroupCount > 0 && (
+            <div
+              className="notice"
+              style={{ marginTop: '12px' }}
+            >
+              {invalidGroupCount} saved group(s) are unavailable.
+              Update your workout groups before assigning
+              workouts to them.
             </div>
+          )}
+
+          {unassignedStudents.length > 0 && (
+            <section
+              className="sheet"
+              style={{ marginTop: '12px' }}
+            >
+              <strong>Unassigned Athletes</strong>
+
+              <p className="hint">
+                These athletes are not in a valid workout group
+                and will not receive this workout.
+              </p>
+
+              {unassignedStudents.map((student) => (
+                <p key={student.id}>
+                  {student.name}
+                </p>
+              ))}
+            </section>
           )}
 
           <h2 className="section-title">
@@ -686,7 +879,6 @@ export default function AssignMuscleGroups() {
             </>
           )}
 
-          
           <h2 className="section-title">
             Coach Instructions
           </h2>
@@ -788,13 +980,14 @@ export default function AssignMuscleGroups() {
               disabled={
                 saving ||
                 loadingExercises ||
+                selectedGroupIndexes.length === 0 ||
                 (!!templateId &&
                   loadedTemplateId !== templateId)
               }
             >
               {saving
                 ? 'Creating…'
-                : 'Assign Workout'}
+                : 'Assign Workout to Groups'}
             </button>
           </div>
         </form>

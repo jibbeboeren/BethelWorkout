@@ -4,8 +4,9 @@ import { signOut } from 'firebase/auth'
 import { useNavigate } from 'react-router-dom'
 import AppShell from '../../components/AppShell.jsx'
 import { auth } from '../../services/firebase'
-import { createStudentAccount } from '../../services/functions'
+import { apiRequest } from '../../services/api'
 import { useAuth } from '../../context/AuthContext.jsx'
+import { sendRegistrationEmail } from '../../services/emailLinks'
 
 export default function Account() {
   const { user } = useAuth()
@@ -13,7 +14,6 @@ export default function Account() {
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -45,23 +45,28 @@ export default function Account() {
       return setError('Enter an email address.')
     }
 
-    if (!password) {
-      return setError('Enter a password.')
-    }
-
     setSaving(true)
 
     try {
-      await createStudentAccount({
+      const invitation = await apiRequest('/coach/invitations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
         name: name.trim(),
         email: email.trim(),
-        password,
-      })
+      }),
+    })
 
-      setStatus(`Athlete account created for ${name.trim()}.`)
+await sendRegistrationEmail(email.trim().toLowerCase())
+
+      setStatus(
+        `Registration email sent to ${email.trim().toLowerCase()}.`
+      )
+
       setName('')
       setEmail('')
-      setPassword('')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -98,12 +103,11 @@ export default function Account() {
       </section>
 
       <h2 className="section-title">
-        Create Athlete Account
+        Invite Athlete
       </h2>
 
       <p className="page-sub">
-        Create a new account so an athlete can
-        receive and submit assigned workouts.
+        Invite an athlete using their name and email address.
       </p>
 
       <form onSubmit={handleCreate} noValidate>
@@ -137,25 +141,6 @@ export default function Account() {
               required
             />
           </div>
-
-          <div className="field">
-            <label htmlFor="athlete-password">
-              Temporary Password
-            </label>
-            <input
-              id="athlete-password"
-              type="password"
-              placeholder="Enter temporary password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="new-password"
-              required
-            />
-            <p className="hint">
-              Use a unique temporary password and
-              share it securely with the athlete.
-            </p>
-          </div>
         </section>
 
         <div className="actionbar">
@@ -176,7 +161,7 @@ export default function Account() {
             type="submit"
             disabled={saving}
           >
-            {saving ? 'Creating Account…' : 'Create Athlete Account'}
+            {saving ? 'Saving Invitation…' : 'Invite Athlete'}
           </button>
         </div>
       </form>

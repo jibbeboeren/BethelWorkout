@@ -7,7 +7,6 @@ import {
   where,
 } from 'firebase/firestore'
 
-// Get all teams assigned to the logged-in coach
 export async function getTeamsForCoach(coachId) {
   const q = query(
     collection(db, 'teams'),

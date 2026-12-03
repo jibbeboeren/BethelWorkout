@@ -2,11 +2,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import AppShell from '../../components/AppShell.jsx'
+import WorkoutGroupProgress from '../../components/WorkoutGroupProgress.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { getStudentsForCoach } from '../../services/users'
-import { getTeamsForCoach } from '../../services/teams'
 import { subscribeToCoachWorkouts } from '../../services/workouts'
 import { formatDate } from '../../utils/format'
+import { apiRequest } from '../../services/api'
 
 // Format today's date using the coach's local timezone.
 function getToday() {
@@ -26,7 +26,6 @@ function getDaysOverdue(date, today) {
 export default function CreateWorkout() {
   const { user } = useAuth()
 
-  const [teams, setTeams] = useState([])
   const [selectedTeamId, setSelectedTeamId] = useState('')
   const [loadingTeams, setLoadingTeams] = useState(true)
   const [teamError, setTeamError] = useState('')
@@ -40,29 +39,20 @@ export default function CreateWorkout() {
   const [showAllAlerts, setShowAllAlerts] = useState(false)
   const [today, setToday] = useState(getToday)
 
-  // Team selection is display-only for now.
-  // Athlete and workout queries still use coachId.
+  // Automatically load the coach's assigned team.
   useEffect(() => {
     if (!user) return
 
     let active = true
+
+    setSelectedTeamId('')
     setLoadingTeams(true)
     setTeamError('')
 
-    getTeamsForCoach(user.uid)
-      .then((list) => {
+    apiRequest('/coach/my-team')
+      .then((data) => {
         if (!active) return
-
-        const sorted = [...list].sort((a, b) =>
-          (a.name || '').localeCompare(b.name || '')
-        )
-
-        setTeams(sorted)
-        setSelectedTeamId((current) =>
-          sorted.some((team) => team.id === current)
-            ? current
-            : (sorted[0]?.id || '')
-        )
+        setSelectedTeamId(data.teamId)
       })
       .catch((err) => {
         if (active) setTeamError(err.message)
@@ -76,16 +66,27 @@ export default function CreateWorkout() {
     }
   }, [user])
 
+  // Load athletes belonging to the selected team.
   useEffect(() => {
-    if (!user) return
+    if (!user || !selectedTeamId || loadingTeams) {
+      setStudents([])
+      setLoadingStudents(false)
+      return
+    }
 
     let active = true
+
+    setStudents([])
     setLoadingStudents(true)
     setStudentError('')
 
-    getStudentsForCoach(user.uid)
-      .then((list) => {
+    apiRequest(
+      `/coach/teams/${encodeURIComponent(selectedTeamId)}/students`
+    )
+      .then((data) => {
         if (!active) return
+
+        const list = data.students || []
 
         setStudents(
           [...list].sort((a, b) =>
@@ -103,8 +104,9 @@ export default function CreateWorkout() {
     return () => {
       active = false
     }
-  }, [user])
+  }, [user, selectedTeamId, loadingTeams])
 
+  // Workout alerts still use the original coach-based query.
   useEffect(() => {
     if (!user) return
 
@@ -181,75 +183,15 @@ export default function CreateWorkout() {
         missing submissions.
       </p>
 
-      {/* Team selector */}
-      <section
-        className="sheet"
-        style={{ marginBottom: '16px' }}
-      >
-        <label
-          htmlFor="coach-team-select"
-          style={{
-            display: 'block',
-            marginBottom: '8px',
-          }}
-        >
-          Current Team
-        </label>
+      {loadingTeams && (
+        <p className="loading">Loading team…</p>
+      )}
 
-        {loadingTeams && (
-          <p className="loading">Loading teams…</p>
-        )}
-
-        {teamError && (
-          <p className="alert" role="alert">
-            Could not load teams: {teamError}
-          </p>
-        )}
-
-        {!loadingTeams &&
-          !teamError &&
-          teams.length === 0 && (
-            <p className="hint">
-              No teams assigned to this coach yet.
-            </p>
-          )}
-
-        {!loadingTeams &&
-          !teamError &&
-          teams.length > 0 && (
-            <select
-              id="coach-team-select"
-              value={selectedTeamId}
-              onChange={(event) =>
-                setSelectedTeamId(event.target.value)
-              }
-              style={{
-                width: '100%',
-                padding: '10px',
-              }}
-            >
-              {teams.map((team) => (
-                <option
-                  key={team.id}
-                  value={team.id}
-                >
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-        <p
-          className="hint"
-          style={{
-            marginBottom: 0,
-            marginTop: '8px',
-          }}
-        >
-          Team selection is a preview. Athlete and workout
-          lists are not filtered yet.
+      {teamError && (
+        <p className="alert" role="alert">
+          Could not load team: {teamError}
         </p>
-      </section>
+      )}
 
       <Link
         to="/coach/assign"
@@ -264,6 +206,14 @@ export default function CreateWorkout() {
         style={{ marginTop: '10px' }}
       >
         Workout Templates
+      </Link>
+
+      <Link
+        to="/coach/pairs"
+        className="btn btn-plain btn-block"
+        style={{ marginTop: '10px' }}
+      >
+        Manage Workout Pairs
       </Link>
 
       <h2 className="section-title">
@@ -439,6 +389,8 @@ export default function CreateWorkout() {
         </>
       )}
 
+      <WorkoutGroupProgress today={today} />
+
       <h2 className="section-title">
         Your Athletes
       </h2>
@@ -460,8 +412,9 @@ export default function CreateWorkout() {
         students.length === 0 && (
           <div className="empty">
             <p>
-              No athletes yet. You can create athlete
-              accounts from your Account page.
+              No athletes assigned to this team yet.
+              You can create athlete accounts from your
+              Account page.
             </p>
           </div>
         )}

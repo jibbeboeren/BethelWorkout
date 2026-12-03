@@ -1,7 +1,39 @@
-node_modules
-dist
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Build output
+dist/
+
+# Environment variables
 .env
-.firebase
-firebase-debug.log
-functions/node_modules
+.env.*
+!.env.example
+
+# Firebase and emulator files
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+firebase-export-*/
+emulator-data/
+
+# Credentials and private keys
 scripts/serviceAccountKey.json
+**/*serviceAccount*.json
+**/*service-account*.json
+**/*credentials*.json
+**/*.pem
+**/*.key
+
+# Temporary testing scripts
+server/seedEmulator.js
+server/testEmulatorSecurity.js
+
+# Development logs
+npm-debug.log*
+
+# Editor settings
+.vscode/
+.idea/
+scripts/createCoach.cjs

@@ -1,26 +1,9 @@
+
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    match /workoutTemplates/{templateId} {
-    allow read: if request.auth != null
-      && resource.data.coachId == request.auth.uid
-      && request.auth.token.role == 'coach';
-
-    allow create: if request.auth != null
-      && request.auth.token.role == 'coach'
-      && request.resource.data.coachId == request.auth.uid;
-
-    allow update: if request.auth != null
-      && request.auth.token.role == 'coach'
-      && resource.data.coachId == request.auth.uid
-      && request.resource.data.coachId == resource.data.coachId;
-
-    allow delete: if request.auth != null
-      && request.auth.token.role == 'coach'
-      && resource.data.coachId == request.auth.uid;
-  }
     function isSignedIn() {
       return request.auth != null;
     }
@@ -33,19 +16,52 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.role == 'student';
     }
 
+    match /workoutTemplates/{templateId} {
+      allow read: if isCoach()
+        && resource.data.coachId == request.auth.uid;
+
+      allow create: if isCoach()
+        && request.resource.data.coachId == request.auth.uid;
+
+      allow update: if isCoach()
+        && resource.data.coachId == request.auth.uid
+        && request.resource.data.coachId == resource.data.coachId;
+
+      allow delete: if isCoach()
+        && resource.data.coachId == request.auth.uid;
+    }
+
+    match /invitations/{invitationId} {
+      allow read, write: if false;
+    }
+
+    match /invitationRateLimits/{coachId} {
+      allow read, write: if false;
+    }
+
     match /teams/{teamId} {
       allow read: if isCoach()
         && request.auth.uid in resource.data.coachIds;
 
       allow write: if false;
+
+      // Workout groups can only be accessed through the backend.
+      match /pairing/{pairingId} {
+        allow read, write: if false;
+      }
     }
 
     match /users/{userId} {
-      
+      // Students can read their own profile.
+      // Coaches can read students they originally created.
       allow read: if isSignedIn() && (
         request.auth.uid == userId ||
-        (isCoach() && resource.data.coachId == request.auth.uid)
+        (
+          isCoach() &&
+          resource.data.coachId == request.auth.uid
+        )
       );
+
       allow write: if false;
     }
 
@@ -65,20 +81,40 @@ service cloud.firestore {
         resource.data.coachId == request.auth.uid
       );
 
-      allow create: if isCoach() && request.resource.data.coachId == request.auth.uid;
+      // Workouts can only be created through the backend.
+      allow create: if false;
 
-      allow update: if isCoach() && resource.data.coachId == request.auth.uid;
+      // Coaches cannot change workout ownership or group membership.
+      allow update: if isCoach()
+        && resource.data.coachId == request.auth.uid
+        && !request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasAny([
+              'coachId',
+              'studentId',
+              'studentName',
+              'teamId',
+              'groupAssignmentId',
+              'groupMemberIds',
+              'groupMemberNames'
+            ]);
 
-      // A student may only complete their own pending workout, and may only
-      // touch these four fields (they can't reassign it or change its groups).
+      // Students may only complete their own pending workouts.
       allow update: if isStudent()
         && resource.data.studentId == request.auth.uid
         && resource.data.status == 'pending'
         && request.resource.data.status == 'completed'
-        && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'checkInTime', 'videoLink', 'completedAt']);
+        && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              'status',
+              'checkInTime',
+              'videoLink',
+              'completedAt'
+            ]);
 
-      allow delete: if isCoach() && resource.data.coachId == request.auth.uid;
+      allow delete: if isCoach()
+        && resource.data.coachId == request.auth.uid;
 
       match /entries/{entryId} {
         allow read: if isSignedIn() && (
@@ -86,9 +122,8 @@ service cloud.firestore {
           resource.data.coachId == request.auth.uid
         );
 
-        // Students can add entries only to their own pending workout, and the
-        // coachId must match the parent. There is no update or delete rule on
-        // purpose: once submitted, entries can't be changed.
+        // Students can only add entries to their own pending workout.
+        // Submitted entries cannot be updated or deleted directly.
         allow create: if isStudent()
           && request.resource.data.studentId == request.auth.uid
           && get(/databases/$(database)/documents/workouts/$(workoutId)).data.studentId == request.auth.uid
