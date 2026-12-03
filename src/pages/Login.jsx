@@ -45,7 +45,7 @@ export default function Login() {
         email.trim(),
         password
       )
-      const tokenResult = await userCredential.user.getIdTokenResult()
+      const tokenResult = await userCredential.user.getIdTokenResult(true)
       const role = tokenResult.claims.role
 
       if (role === 'coach') {

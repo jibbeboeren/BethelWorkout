@@ -1,4 +1,5 @@
 import { db } from './firebase'
+import { apiRequest } from './api'
 import {
   collection,
   doc,
@@ -17,18 +18,26 @@ export async function getMuscleGroups() {
   return snap.docs.map((d) => d.data().name)
 }
 
-// Create workouts with optional coach-assigned exercises
-export async function createWorkoutsForStudents({
-  coachId,
-  students,
+// Create workouts through the secure backend
+// Create group workouts through the secure backend
+export async function createWorkoutsForGroups({
+  groupIndexes,
+  pairingVersion,
   date,
   muscleGroups,
   exerciseSelectionMode = 'student',
   assignedExercises = {},
   coachInstructions = '',
 }) {
-  if (!students.length) {
-    throw new Error('Select at least one athlete.')
+  if (!Array.isArray(groupIndexes) || !groupIndexes.length) {
+    throw new Error('Select at least one workout group.')
+  }
+
+  if (
+    !Number.isSafeInteger(pairingVersion) ||
+    pairingVersion < 0
+  ) {
+    throw new Error('Invalid pairing version. Refresh the page.')
   }
 
   if (exerciseSelectionMode === 'coach') {
@@ -41,31 +50,22 @@ export async function createWorkoutsForStudents({
     }
   }
 
-  const batch = writeBatch(db)
-
-  students.forEach((student) => {
-    const ref = doc(collection(db, 'workouts'))
-
-    batch.set(ref, {
-      coachId,
-      studentId: student.id,
-      studentName: student.name,
+  return await apiRequest('/coach/workouts', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      groupIndexes,
+      pairingVersion,
       date,
       muscleGroups,
       exerciseSelectionMode,
-      assignedExercises:
-        exerciseSelectionMode === 'coach'
-          ? assignedExercises
-          : {},
-      status: 'pending',
-      createdAt: serverTimestamp(),
+      assignedExercises,
       coachInstructions,
-    })
+    }),
   })
-
-  await batch.commit()
 }
-
 // Student workouts, oldest first
 export async function getWorkoutsForStudent(studentId) {
   const q = query(
@@ -87,6 +87,13 @@ export async function getWorkout(workoutId) {
   return snap.exists()
     ? { id: snap.id, ...snap.data() }
     : null
+}
+
+// Get completion status for an athlete's workout group.
+export async function getWorkoutGroupStatus(workoutId) {
+  return await apiRequest(
+    `/student/workouts/${encodeURIComponent(workoutId)}/group-status`
+  )
 }
 
 // Exercise options grouped by muscle group

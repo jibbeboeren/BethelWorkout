@@ -2,10 +2,11 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import AppShell from '../../components/AppShell.jsx'
+import WorkoutGroupProgress from '../../components/WorkoutGroupProgress.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { getStudentsForCoach } from '../../services/users'
 import { subscribeToCoachWorkouts } from '../../services/workouts'
 import { formatDate } from '../../utils/format'
+import { apiRequest } from '../../services/api'
 
 // Format today's date using the coach's local timezone.
 function getToday() {
@@ -13,19 +14,21 @@ function getToday() {
   const year = now.getFullYear()
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')
-
   return `${year}-${month}-${day}`
 }
 
 function getDaysOverdue(date, today) {
   const start = Date.parse(`${date}T00:00:00Z`)
   const end = Date.parse(`${today}T00:00:00Z`)
-
   return Math.round((end - start) / 86400000)
 }
 
 export default function CreateWorkout() {
   const { user } = useAuth()
+
+  const [selectedTeamId, setSelectedTeamId] = useState('')
+  const [loadingTeams, setLoadingTeams] = useState(true)
+  const [teamError, setTeamError] = useState('')
 
   const [students, setStudents] = useState([])
   const [workouts, setWorkouts] = useState([])
@@ -36,17 +39,54 @@ export default function CreateWorkout() {
   const [showAllAlerts, setShowAllAlerts] = useState(false)
   const [today, setToday] = useState(getToday)
 
+  // Automatically load the coach's assigned team.
   useEffect(() => {
     if (!user) return
 
     let active = true
 
+    setSelectedTeamId('')
+    setLoadingTeams(true)
+    setTeamError('')
+
+    apiRequest('/coach/my-team')
+      .then((data) => {
+        if (!active) return
+        setSelectedTeamId(data.teamId)
+      })
+      .catch((err) => {
+        if (active) setTeamError(err.message)
+      })
+      .finally(() => {
+        if (active) setLoadingTeams(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [user])
+
+  // Load athletes belonging to the selected team.
+  useEffect(() => {
+    if (!user || !selectedTeamId || loadingTeams) {
+      setStudents([])
+      setLoadingStudents(false)
+      return
+    }
+
+    let active = true
+
+    setStudents([])
     setLoadingStudents(true)
     setStudentError('')
 
-    getStudentsForCoach(user.uid)
-      .then((list) => {
+    apiRequest(
+      `/coach/teams/${encodeURIComponent(selectedTeamId)}/students`
+    )
+      .then((data) => {
         if (!active) return
+
+        const list = data.students || []
 
         setStudents(
           [...list].sort((a, b) =>
@@ -64,8 +104,9 @@ export default function CreateWorkout() {
     return () => {
       active = false
     }
-  }, [user])
+  }, [user, selectedTeamId, loadingTeams])
 
+  // Workout alerts still use the original coach-based query.
   useEffect(() => {
     if (!user) return
 
@@ -112,7 +153,6 @@ export default function CreateWorkout() {
       daysOverdue: getDaysOverdue(workout.date, today),
     }))
     .sort((a, b) => {
-      // Most overdue workouts appear first.
       if (a.date !== b.date) {
         return a.date.localeCompare(b.date)
       }
@@ -143,6 +183,16 @@ export default function CreateWorkout() {
         missing submissions.
       </p>
 
+      {loadingTeams && (
+        <p className="loading">Loading team…</p>
+      )}
+
+      {teamError && (
+        <p className="alert" role="alert">
+          Could not load team: {teamError}
+        </p>
+      )}
+
       <Link
         to="/coach/assign"
         className="btn btn-primary btn-block"
@@ -156,6 +206,14 @@ export default function CreateWorkout() {
         style={{ marginTop: '10px' }}
       >
         Workout Templates
+      </Link>
+
+      <Link
+        to="/coach/pairs"
+        className="btn btn-plain btn-block"
+        style={{ marginTop: '10px' }}
+      >
+        Manage Workout Pairs
       </Link>
 
       <h2 className="section-title">
@@ -181,7 +239,11 @@ export default function CreateWorkout() {
               <p style={{ margin: 0 }}>
                 No missing workout submissions.
               </p>
-              <p className="hint" style={{ marginBottom: 0 }}>
+
+              <p
+                className="hint"
+                style={{ marginBottom: 0 }}
+              >
                 All workouts due today or earlier have
                 been completed.
               </p>
@@ -251,7 +313,8 @@ export default function CreateWorkout() {
                 style={{ marginBottom: '12px' }}
               >
                 {visibleAlerts.map((workout) => {
-                  const isOverdue = workout.daysOverdue > 0
+                  const isOverdue =
+                    workout.daysOverdue > 0
 
                   const label = isOverdue
                     ? `${workout.daysOverdue} day${
@@ -326,10 +389,16 @@ export default function CreateWorkout() {
         </>
       )}
 
-      <h2 className="section-title">Your Athletes</h2>
+      <WorkoutGroupProgress today={today} />
+
+      <h2 className="section-title">
+        Your Athletes
+      </h2>
 
       {loadingStudents && (
-        <p className="loading">Loading athletes…</p>
+        <p className="loading">
+          Loading athletes…
+        </p>
       )}
 
       {studentError && (
@@ -343,8 +412,9 @@ export default function CreateWorkout() {
         students.length === 0 && (
           <div className="empty">
             <p>
-              No athletes yet. You can create athlete
-              accounts from your Account page.
+              No athletes assigned to this team yet.
+              You can create athlete accounts from your
+              Account page.
             </p>
           </div>
         )}

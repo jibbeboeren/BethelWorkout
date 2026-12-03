@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import AppShell from '../../components/AppShell.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { getStudent } from '../../services/users'
+import { apiRequest } from '../../services/api'
 import { getWorkoutsForCoachStudent } from '../../services/workouts'
 import { formatDate } from '../../utils/format'
 
@@ -20,16 +20,33 @@ export default function AthleteWorkouts() {
   useEffect(() => {
     if (!user) return
 
+    setLoading(true)
+    setError('')
+    setStudent(null)
+    setWorkouts([])
+
+    let active = true
+
     Promise.all([
-      getStudent(id),
+      apiRequest(`/coach/athletes/${encodeURIComponent(id)}`),
       getWorkoutsForCoachStudent(user.uid, id),
     ])
       .then(([studentData, workoutData]) => {
-        setStudent(studentData)
+        if (!active) return
+
+        setStudent(studentData.student)
         setWorkouts(workoutData)
       })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false))
+      .catch((err) => {
+        if (active) setError(err.message)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
   }, [id, user])
 
   const pending = workouts.filter(

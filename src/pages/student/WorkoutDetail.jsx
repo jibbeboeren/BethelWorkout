@@ -13,6 +13,7 @@ import {
 } from '../../utils/format'
 import {
   getWorkout,
+  getWorkoutGroupStatus,
   getExerciseOptions,
   getEntriesForStudent,
   submitWorkout,
@@ -42,6 +43,209 @@ function minimumDescription(exercise) {
     : 'No minimum targets'
 }
 
+// Display the original workout group and completion progress.
+function WorkoutGroupProgress({ workoutId }) {
+  const [groupStatus, setGroupStatus] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refreshCount, setRefreshCount] = useState(0)
+
+  useEffect(() => {
+    let active = true
+
+    async function loadGroupStatus() {
+      setLoading(true)
+      setError('')
+
+      try {
+        const result = await getWorkoutGroupStatus(workoutId)
+
+        if (active) {
+          setGroupStatus(result)
+        }
+      } catch (err) {
+        if (active) {
+          setError(err.message)
+        }
+      } finally {
+        if (active) {
+          setLoading(false)
+        }
+      }
+    }
+
+    loadGroupStatus()
+
+    return () => {
+      active = false
+    }
+  }, [workoutId, refreshCount])
+
+  function refreshGroupStatus() {
+    setRefreshCount((current) => current + 1)
+  }
+
+  // Older individual workouts do not display this section.
+  if (!loading && !error && !groupStatus?.hasGroup) {
+    return null
+  }
+
+  const completedCount = groupStatus?.completedCount || 0
+  const totalCount = groupStatus?.totalCount || 0
+
+  const progress = totalCount > 0
+    ? Math.min(100, (completedCount / totalCount) * 100)
+    : 0
+
+  return (
+    <>
+      <h2 className="section-title">
+        Workout Group
+      </h2>
+
+      <section
+        className="sheet"
+        style={{ marginBottom: '12px' }}
+      >
+        <p className="hint">
+          Keep each other accountable and complete your
+          assigned workout individually.
+        </p>
+
+        {loading && (
+          <p className="loading">
+            Loading group progress…
+          </p>
+        )}
+
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+
+        {groupStatus?.hasGroup && (
+          <>
+            <div
+              className="stack"
+              style={{
+                gap: '10px',
+                marginTop: '12px',
+              }}
+            >
+              {groupStatus.members.map((member, index) => (
+                <div
+                  key={index}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    padding: '10px 0',
+                    borderBottom: '1px solid rgba(128, 128, 128, 0.2)',
+                  }}
+                >
+                  <span>
+                    <strong>{member.name}</strong>
+
+                    {member.isCurrentUser && (
+                      <span className="hint">
+                        {' (You)'}
+                      </span>
+                    )}
+                  </span>
+
+                  {member.status === 'unavailable' ? (
+                    <span className="hint">
+                      Unavailable
+                    </span>
+                  ) : (
+                    <StatusBadge status={member.status} />
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ marginTop: '16px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  marginBottom: '8px',
+                }}
+              >
+                <strong>Group Progress</strong>
+
+                <span>
+                  {completedCount} / {totalCount} completed
+                </span>
+              </div>
+
+              <div
+                role="progressbar"
+                aria-label="Workout group completion"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progress)}
+                style={{
+                  height: '10px',
+                  width: '100%',
+                  background: 'rgba(128, 128, 128, 0.2)',
+                  borderRadius: '999px',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${progress}%`,
+                    height: '100%',
+                    background: '#16a34a',
+                    borderRadius: '999px',
+                    transition: 'width 0.3s ease',
+                  }}
+                />
+              </div>
+
+              {totalCount > 0 &&
+                completedCount === totalCount && (
+                  <p
+                    style={{
+                      color: '#16a34a',
+                      fontWeight: '600',
+                      marginTop: '12px',
+                    }}
+                  >
+                    Everyone in your group has completed
+                    their workout!
+                  </p>
+                )}
+            </div>
+          </>
+        )}
+
+        <button
+          type="button"
+          className="btn btn-plain btn-block"
+          onClick={refreshGroupStatus}
+          disabled={loading}
+          style={{ marginTop: '16px' }}
+        >
+          {loading
+            ? 'Refreshing…'
+            : 'Refresh Group Progress'}
+        </button>
+
+        <p className="hint" style={{ marginTop: '8px' }}>
+          Only workout completion statuses are shared
+          with your group.
+        </p>
+      </section>
+    </>
+  )
+}
+
 function CoachInstructions({ instructions }) {
   if (!instructions?.trim()) return null
 
@@ -53,7 +257,10 @@ function CoachInstructions({ instructions }) {
         Coach Instructions
       </h2>
 
-      <section className="sheet"  style={{ marginBottom: '10px' }}>
+      <section
+        className="sheet"
+        style={{ marginBottom: '10px' }}
+      >
         <div
           style={{
             whiteSpace: 'pre-wrap',
@@ -62,7 +269,7 @@ function CoachInstructions({ instructions }) {
           }}
         >
           {instructions.split(urlPattern).reduce(
-            (parts, text, index, all) => {
+            (parts, text, index) => {
               parts.push(text)
 
               const matchedUrls =
@@ -95,6 +302,7 @@ function CoachInstructions({ instructions }) {
     </>
   )
 }
+
 export default function WorkoutDetail() {
   const { id } = useParams()
   const { user } = useAuth()
@@ -121,6 +329,12 @@ export default function WorkoutDetail() {
     async function load() {
       setLoading(true)
       setError('')
+      setWorkout(null)
+      setOptions({})
+      setEntries([])
+      setPicked({})
+      setCheckInTime('')
+      setVideoLink('')
 
       try {
         const w = await getWorkout(id)
@@ -145,7 +359,10 @@ export default function WorkoutDetail() {
           const initial = {}
 
           for (const group of w.muscleGroups) {
-            for (const exercise of w.assignedExercises?.[group] || []) {
+            for (
+              const exercise of
+              w.assignedExercises?.[group] || []
+            ) {
               const key = exerciseKey(
                 group,
                 exercise.exerciseName
@@ -250,10 +467,13 @@ export default function WorkoutDetail() {
         {fields.map((item) => (
           <label key={item.field}>
             {item.label}
+
             <input
               type="number"
               inputMode={
-                item.step === 'any' ? 'decimal' : 'numeric'
+                item.step === 'any'
+                  ? 'decimal'
+                  : 'numeric'
               }
               min={
                 item.minimum ??
@@ -289,7 +509,9 @@ export default function WorkoutDetail() {
     const chosen = Object.values(picked)
 
     if (!checkInTime) {
-      return setError('Select the time you were at the gym.')
+      return setError(
+        'Select the time you were at the gym.'
+      )
     }
 
     if (chosen.length === 0) {
@@ -436,6 +658,7 @@ export default function WorkoutDetail() {
     )
   }
 
+  // Completed workout view.
   if (workout.status === 'completed') {
     return (
       <AppShell backTo="/workouts">
@@ -445,12 +668,26 @@ export default function WorkoutDetail() {
 
         <div className="page-meta">
           <StatusBadge status="completed" />
+
           <span>
             At the gym at {formatTime(workout.checkInTime)}
           </span>
         </div>
 
+        {error && (
+          <p className="alert" role="alert">
+            {error}
+          </p>
+        )}
+
         <div className="stack">
+          {workout.groupAssignmentId && (
+            <WorkoutGroupProgress
+              key={id}
+              workoutId={id}
+            />
+          )}
+
           <CoachInstructions
             instructions={workout.coachInstructions}
           />
@@ -469,6 +706,7 @@ export default function WorkoutDetail() {
     )
   }
 
+  // Pending workout view.
   return (
     <AppShell backTo="/workouts">
       <h1 className="page-title">
@@ -481,15 +719,24 @@ export default function WorkoutDetail() {
           : 'Pick at least one exercise for each muscle group, then log your sets.'}
       </p>
 
+      {workout.groupAssignmentId && (
+        <WorkoutGroupProgress
+          key={id}
+          workoutId={id}
+        />
+      )}
+
       <form onSubmit={handleSubmit} noValidate>
         <CoachInstructions
           instructions={workout.coachInstructions}
         />
+
         <section className="sheet">
           <div className="field">
             <label htmlFor="checkin">
               Time you were at the gym
             </label>
+
             <input
               id="checkin"
               type="time"
@@ -529,7 +776,10 @@ export default function WorkoutDetail() {
                 <span className="group-name">
                   {group}
                 </span>
-                <span className={`count${count > 0 ? ' is-set' : ''}`}>
+
+                <span
+                  className={`count${count > 0 ? ' is-set' : ''}`}
+                >
                   {coachChoice
                     ? `${names.length} required`
                     : count > 0
@@ -583,6 +833,7 @@ export default function WorkoutDetail() {
                                 toggleExercise(group, name)
                               }
                             />
+
                             <span>{name}</span>
                           </label>
 
@@ -598,13 +849,16 @@ export default function WorkoutDetail() {
           )
         })}
 
-        <h2 className="section-title">Your Video</h2>
+        <h2 className="section-title">
+          Your Video
+        </h2>
 
         <section className="sheet">
           <div className="field">
             <label htmlFor="video">
               YouTube Link
             </label>
+
             <input
               id="video"
               type="text"
@@ -617,6 +871,7 @@ export default function WorkoutDetail() {
                 setVideoLink(e.target.value)
               }
             />
+
             <p className="hint">
               Upload it as Unlisted so your coach can open it.
             </p>
